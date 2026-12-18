@@ -1,0 +1,28 @@
+From: PayPal Security Team <security@paypa1.com>
+Reply-To: support@verify-account-now.xyz
+To: user@example.com
+Subject: URGENT: Your account will be suspended within 24 hours
+Authentication-Results: mx.example.com; spf=fail; dkim=fail; dmarc=fail
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="BOUNDARY123"
+
+--BOUNDARY123
+Content-Type: text/html; charset="utf-8"
+
+<html>
+<body>
+<p>Dear Valued Customer,</p>
+<p>We detected unauthorized access to your PayPal account. Your account will be suspended within 24 hours unless you verify your password immediately.</p>
+<p>Click here to verify your account:
+<a href="http://185.22.14.9/paypal-login/verify">https://www.paypal.com/signin</a>
+</p>
+<p>Please also review the attached overdue invoice.</p>
+</body>
+</html>
+
+--BOUNDARY123
+Content-Type: application/x-msdownload; name="invoice.pdf.exe"
+Content-Disposition: attachment; filename="invoice.pdf.exe"
+
+FAKE_BINARY_PAYLOAD_FOR_TESTING_ONLY
+--BOUNDARY123--

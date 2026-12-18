@@ -1,0 +1,154 @@
+#!/bin/bash
+set -euo pipefail
+
+# Stream bootstrap output to /var/log/user-data.log (shipped to CloudWatch Logs)
+exec > >(tee /var/log/user-data.log | logger -t user-data -s 2>/dev/console) 2>&1
+echo "=== Bootstrapping Email Phishing Detector ==="
+
+# 1. Install runtime dependencies & AWS CloudWatch Agent (Amazon Linux 2023)
+dnf update -y
+dnf install -y python3.11 python3.11-pip unzip jq amazon-cloudwatch-agent
+
+# 2. Prepare application & log directories
+APP_DIR="/opt/phishing-detector"
+LOG_DIR="/var/log/phishing-detector"
+mkdir -p "$APP_DIR/app" "$LOG_DIR"
+
+# 3. Configure and start CloudWatch Agent (CPU/Memory/Disk metrics + JSON app logs)
+cat <<'CWEOF' > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
+{
+  "agent": {
+    "metrics_collection_interval": 60,
+    "run_as_user": "root"
+  },
+  "metrics": {
+    "namespace": "PhishingDetector/EC2",
+    "append_dimensions": {
+      "AutoScalingGroupName": "$${aws:AutoScalingGroupName}",
+      "InstanceId": "$${aws:InstanceId}"
+    },
+    "aggregation_dimensions": [
+      ["AutoScalingGroupName"],
+      ["InstanceId"]
+    ],
+    "metrics_collected": {
+      "mem": {
+        "measurement": ["mem_used_percent"],
+        "metrics_collection_interval": 60
+      },
+      "disk": {
+        "measurement": ["disk_used_percent"],
+        "metrics_collection_interval": 60,
+        "resources": ["/"]
+      }
+    }
+  },
+  "logs": {
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          {
+            "file_path": "/var/log/phishing-detector/app.log",
+            "log_group_name": "${app_log_group}",
+            "log_stream_name": "{instance_id}/app",
+            "retention_in_days": 7
+          },
+          {
+            "file_path": "/var/log/user-data.log",
+            "log_group_name": "${bootstrap_log_group}",
+            "log_stream_name": "{instance_id}/bootstrap",
+            "retention_in_days": 7
+          }
+        ]
+      }
+    }
+  }
+}
+CWEOF
+
+/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
+  -a fetch-config \
+  -m ec2 \
+  -s \
+  -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
+
+# 4. Download application bundle from private S3 bucket using IAM Instance Profile
+aws s3 cp "s3://${artifact_bucket}/${app_bundle_key}" /tmp/app.zip --region "${aws_region}"
+aws s3 cp "s3://${artifact_bucket}/${requirements_key}" "$APP_DIR/requirements.txt" --region "${aws_region}"
+unzip -oq /tmp/app.zip -d "$APP_DIR/app"
+rm -f /tmp/app.zip
+
+# 5. Create Python virtual environment and install dependencies
+python3.11 -m venv "$APP_DIR/.venv"
+"$APP_DIR/.venv/bin/pip" install --no-cache-dir --upgrade pip
+"$APP_DIR/.venv/bin/pip" install --no-cache-dir -r "$APP_DIR/requirements.txt"
+
+# 6. Fetch RDS credentials from Secrets Manager (never logged)
+SECRET_JSON=$(aws secretsmanager get-secret-value \
+  --secret-id "${db_secret_arn}" \
+  --region "${aws_region}" \
+  --query SecretString \
+  --output text)
+
+DB_HOST=$(echo "$SECRET_JSON" | jq -r '.host')
+DB_PORT=$(echo "$SECRET_JSON" | jq -r '.port')
+DB_NAME=$(echo "$SECRET_JSON" | jq -r '.dbname')
+DB_USER=$(echo "$SECRET_JSON" | jq -r '.username')
+DB_PASSWORD=$(echo "$SECRET_JSON" | jq -r '.password')
+unset SECRET_JSON
+
+# Fetch EC2 Instance ID via IMDSv2
+IMDS_TOKEN=$(curl -sS -X PUT "http://169.254.169.254/latest/api/token" \
+  -H "X-aws-ec2-metadata-token-ttl-seconds: 60")
+EC2_INSTANCE_ID=$(curl -sS -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" \
+  "http://169.254.169.254/latest/meta-data/instance-id")
+
+# Write protected environment file for systemd
+cat <<ENVEOF > /etc/phishing-detector.env
+APP_ENV=production
+LOG_LEVEL=INFO
+INSTANCE_ID=$EC2_INSTANCE_ID
+DB_HOST=$DB_HOST
+DB_PORT=$DB_PORT
+DB_NAME=$DB_NAME
+DB_USER=$DB_USER
+DB_PASSWORD=$DB_PASSWORD
+REDIS_URL=${redis_url}
+CACHE_TTL_SECONDS=300
+GEMINI_API_KEY=${gemini_api_key}
+GEMINI_MODEL=${gemini_model}
+ENVEOF
+chmod 600 /etc/phishing-detector.env
+
+# 7. Create dedicated non-root user & systemd service with auto-restart
+id -u appuser &>/dev/null || useradd --system --no-create-home --shell /sbin/nologin appuser
+chown -R appuser:appuser "$APP_DIR" "$LOG_DIR"
+chown root:appuser /etc/phishing-detector.env
+chmod 640 /etc/phishing-detector.env
+
+cat <<SVCEOF > /etc/systemd/system/phishing-detector.service
+[Unit]
+Description=Email Phishing Detector FastAPI Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=appuser
+Group=appuser
+WorkingDirectory=$APP_DIR
+EnvironmentFile=/etc/phishing-detector.env
+ExecStart=$APP_DIR/.venv/bin/uvicorn app.backend.main:app --host 0.0.0.0 --port ${app_port} --workers 2
+Restart=always
+RestartSec=3
+StandardOutput=append:$LOG_DIR/app.log
+StandardError=append:$LOG_DIR/app.log
+
+[Install]
+WantedBy=multi-user.target
+SVCEOF
+
+systemctl daemon-reload
+systemctl enable --now phishing-detector.service
+
+echo "=== Email Phishing Detector started successfully on $EC2_INSTANCE_ID ==="

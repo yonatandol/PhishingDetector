@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Email Phishing Detector | Cloud Security Monitor</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2L4 5v6c0 5.25 3.4 10.15 8 11.5 4.6-1.35 8-6.25 8-11.5V5l-8-3z"/>
+            <path d="M9 12l2 2 4-4"/>
+          </svg>
+        </div>
+        <div>
+          <h1>Email Phishing Detector</h1>
+          <p class="subtitle">Real-time email threat analysis &amp; cloud observability</p>
+        </div>
+      </div>
+
+      <div id="health-pill" class="health-pill loading" title="Live /health endpoint status">
+        <span class="status-dot"></span>
+        <span id="health-text">Checking system health...</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- KPI Stats Strip -->
+    <section class="stats-grid" aria-label="Scan metrics">
+      <div class="stat-card">
+        <span class="stat-label">Total Scans</span>
+        <span id="stat-total" class="stat-value">0</span>
+      </div>
+      <div class="stat-card danger">
+        <span class="stat-label">Phishing Detected</span>
+        <span id="stat-phishing" class="stat-value">0</span>
+      </div>
+      <div class="stat-card safe">
+        <span class="stat-label">Safe / Review</span>
+        <span id="stat-safe" class="stat-value">0</span>
+      </div>
+      <div class="stat-card accent">
+        <span class="stat-label">Cache Hits</span>
+        <span id="stat-cache" class="stat-value">0</span>
+      </div>
+    </section>
+
+    <!-- Main Workspace: Input + Results -->
+    <section class="workspace-grid">
+      <!-- Left Card: Email Input -->
+      <div class="card">
+        <div class="card-header">
+          <h2>Scan an Email</h2>
+          <div class="tabs" role="tablist">
+            <button type="button" class="tab active" data-tab="upload" role="tab" aria-selected="true">
+              Upload File
+            </button>
+            <button type="button" class="tab" data-tab="paste" role="tab" aria-selected="false">
+              Paste Text
+            </button>
+          </div>
+        </div>
+
+        <!-- Upload Tab -->
+        <div id="tab-upload" class="tab-panel active">
+          <label for="file-input" id="dropzone" class="dropzone">
+            <input type="file" id="file-input" accept=".txt,.eml,.msg,text/plain,message/rfc822" hidden />
+            <div class="dropzone-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="17 8 12 3 7 8"/>
+                <line x1="12" y1="3" x2="12" y2="15"/>
+              </svg>
+            </div>
+            <p class="dropzone-title">Drop a <code>.txt</code> or <code>.eml</code> email file here</p>
+            <p class="dropzone-sub">or click to browse from your computer (max 5 MB)</p>
+            <p id="selected-file-name" class="selected-file hidden"></p>
+          </label>
+        </div>
+
+        <!-- Paste Tab -->
+        <div id="tab-paste" class="tab-panel">
+          <div class="sample-bar">
+            <span class="sample-label">Quick Demo Samples:</span>
+            <button type="button" class="btn-chip danger-chip" data-sample="phishing_paypal">
+              Phishing (.eml)
+            </button>
+            <button type="button" class="btn-chip warn-chip" data-sample="phishing_plain">
+              Phishing (.txt)
+            </button>
+            <button type="button" class="btn-chip safe-chip" data-sample="legitimate_team">
+              Legitimate Email
+            </button>
+          </div>
+          <textarea
+            id="raw-email-input"
+            rows="12"
+            placeholder="Paste raw email content here (headers + body, or plain text)...&#10;&#10;Example:&#10;From: PayPal Security <security@paypa1.com>&#10;Subject: URGENT: Verify your account immediately&#10;&#10;Click http://185.22.14.9/login to avoid suspension."
+          ></textarea>
+        </div>
+
+        <div id="input-error" class="alert-error hidden" role="alert"></div>
+
+        <div class="actions-row">
+          <button type="button" id="scan-btn" class="btn-primary">
+            <span class="btn-label">Scan Email</span>
+          </button>
+          <button type="button" id="clear-btn" class="btn-secondary">Clear</button>
+        </div>
+      </div>
+
+      <!-- Right Card: Scan Results -->
+      <div class="card">
+        <div class="card-header">
+          <h2>Analysis Result</h2>
+          <span id="result-badge" class="risk-pill neutral">Waiting for scan</span>
+        </div>
+
+        <div id="result-empty" class="empty-state">
+          <p>Upload or paste an email on the left and click <strong>Scan Email</strong>.</p>
+          <p class="muted">You can also click any row in the Scan History below to inspect past results.</p>
+        </div>
+
+        <div id="result-content" class="hidden">
+          <!-- Verdict-First Clean Banner -->
+          <div id="verdict-hero" class="verdict-hero SAFE">
+            <div id="verdict-icon" class="verdict-icon" aria-hidden="true">✓</div>
+            <div class="verdict-block">
+              <div class="verdict-heading-row">
+                <h3 id="verdict-title">SAFE</h3>
+                <span id="ai-badge" class="ai-badge hidden">Gemini AI</span>
+              </div>
+              <p id="verdict-summary" class="verdict-summary">—</p>
+              <div class="email-meta-line" id="email-meta-line"></div>
+            </div>
+          </div>
+
+          <!-- Concise Plain-English Reasons -->
+          <div id="reasons-box" class="reasons-box hidden">
+            <h4 class="section-title">Why?</h4>
+            <ul id="reasons-list" class="reasons-list"></ul>
+          </div>
+
+          <!-- Collapsible Technical Details (Score, AWS Node, Cache, Indicators) -->
+          <details class="tech-details" id="tech-details">
+            <summary class="tech-summary">
+              Technical Details &amp; Risk Score
+              <span id="tech-score-chip" class="tech-score-chip">0 / 100</span>
+            </summary>
+
+            <div class="tech-body">
+              <div class="meta-strip">
+                <div class="meta-item">
+                  <span class="meta-key">Risk Score</span>
+                  <code id="score-number">0 / 100</code>
+                </div>
+                <div class="meta-item">
+                  <span class="meta-key">Served By</span>
+                  <code id="meta-instance">—</code>
+                </div>
+                <div class="meta-item">
+                  <span class="meta-key">Cache</span>
+                  <span id="meta-cache" class="cache-tag">MISS</span>
+                </div>
+                <div class="meta-item">
+                  <span class="meta-key">Latency</span>
+                  <code id="meta-latency">—</code>
+                </div>
+              </div>
+
+              <h4 class="section-title">Technical Indicators (<span id="meta-count">0</span>)</h4>
+              <div id="indicators-list" class="indicators-list"></div>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom Section: History of Actions -->
+    <section class="card history-card">
+      <div class="card-header">
+        <div>
+          <h2>Scan History</h2>
+          <p class="subtitle">Persisted audit trail from database — click a row to inspect details</p>
+        </div>
+        <div class="history-controls">
+          <label class="checkbox-label">
+            <input type="checkbox" id="filter-phishing" />
+            <span>Phishing only</span>
+          </label>
+          <button type="button" id="refresh-history-btn" class="btn-secondary">Refresh</button>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="history-table">
+          <thead>
+            <tr>
+              <th>Time (UTC)</th>
+              <th>Source / File</th>
+              <th>Sender</th>
+              <th>Subject</th>
+              <th>Score</th>
+              <th>Verdict</th>
+              <th>Cache</th>
+              <th>Served By</th>
+            </tr>
+          </thead>
+          <tbody id="history-tbody">
+            <tr>
+              <td colspan="8" class="table-empty">No scans recorded yet.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

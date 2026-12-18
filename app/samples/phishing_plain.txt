@@ -1,0 +1,13 @@
+From: Microsoft Account Alerts <alerts@micros0ft-security.top>
+Reply-To: helpdesk@random-mail-server.ru
+Subject: Action Required: Verify your password immediately
+Attachment: security_update.docm
+
+Dear Customer,
+
+Suspicious activity was detected on your account.
+Click below to verify your identity within 24 hours or your account will be locked:
+
+http://login.secure.microsoft.com.verify-portal.xyz/reset
+
+If you prefer, use our quick link: https://bit.ly/3fakeLink

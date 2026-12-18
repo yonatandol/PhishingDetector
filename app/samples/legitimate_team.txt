@@ -1,0 +1,14 @@
+From: Sarah Cohen <sarah@company.com>
+To: yonatan@company.com
+Subject: Weekly Cloud Monitoring Sync Notes
+
+Hi Yonatan,
+
+Thanks for walking through the Terraform modules earlier today!
+Here is the link to our documentation repo for tomorrow's review:
+https://github.com/upwind-demo/monitoring-docs
+
+Let me know if you want to adjust the CloudWatch dashboard layout before Thursday.
+
+Best,
+Sarah
